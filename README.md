@@ -65,3 +65,12 @@ await device.reboot()
 `flashPartition` and `flashPit` close their session by default. The example UI
 uses `keepSessionOpen: true` to avoid repeatedly closing and reopening the
 bootloader session between actions.
+
+## Optional DVIF device information
+
+`initialize()` sends `DVIF` before the Odin handshake and waits up to three
+seconds for the optional framed response. Unsupported devices continue with the
+normal Odin/PIT flow. The transport is reopened after the probe to cancel pending
+reads and keep DVIF replies separate from Odin traffic. Parsed values are exposed
+in `device.dvifInfo?.fields` and displayed by the example UI. Pass
+`{ probeDvif: false }` in the device options to skip probing.

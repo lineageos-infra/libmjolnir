@@ -16,6 +16,9 @@ export interface OdinTransport {
   /** Receive exactly `length` bytes from the device. */
   receive(length: number, timeout: number): Promise<Uint8Array<ArrayBuffer>>
 
+  /** Receive up to `length` bytes, returning when any data is available. */
+  receiveSome?(length: number, timeout: number): Promise<Uint8Array<ArrayBuffer>>
+
   /**
    * Best-effort drain of a trailing/empty response. Always resolves; if the
    * device does not respond in time the drain is abandoned and any in-flight

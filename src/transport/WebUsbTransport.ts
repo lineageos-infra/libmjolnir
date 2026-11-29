@@ -120,6 +120,10 @@ export class WebUsbTransport implements OdinTransport {
     return toBytes(result)
   }
 
+  receiveSome(length: number, timeout: number) {
+    return this.receive(length, timeout)
+  }
+
   async emptyReceive(length: number, timeout: number) {
     const transfer = this._orphanedReceive ?? this.device.transferIn(this.inEndpointNum, length)
     this._orphanedReceive = undefined
@@ -138,6 +142,7 @@ export class WebUsbTransport implements OdinTransport {
 
   async close(timeout: number) {
     await timeoutPromise(this.device.close(), '[close] unable to close device', timeout)
+    this._orphanedReceive = undefined
   }
 
   onDisconnect(callback: () => void) {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import libmjolnir, { libpit, OdinDevice } from 'libmjolnir'
+import libmjolnir, { libpit, OdinDevice, type DvifInfo } from 'libmjolnir'
 import { version as libmjolnirVersion } from 'libmjolnir/package.json'
 import { ref } from 'vue'
 import PartitionEntry from './components/PartitionEntry.vue'
@@ -7,6 +7,7 @@ import PartitionEntry from './components/PartitionEntry.vue'
 const devicePit = ref<libpit.PitData>()
 const connectedDevice = ref<OdinDevice>()
 const lz4Supported = ref(false)
+const dvifInfo = ref<DvifInfo>()
 
 const verboseLogging = ref(true)
 const defaultTimeout = ref(15000)
@@ -41,12 +42,14 @@ async function readPit(device: OdinDevice) {
 async function setupDevice(device: OdinDevice) {
   console.log(device.usbDevice)
   await device.initialize()
+  dvifInfo.value = device.dvifInfo
 
   connectedDevice.value = device
 
   device.onDisconnect(() => {
     connectedDevice.value = undefined
     devicePit.value = undefined
+    dvifInfo.value = undefined
     console.log('device was disconnected')
   })
 
@@ -142,6 +145,15 @@ async function flashPit() {
   </div>
   <p role="status" aria-live="polite">{{ operationStatus }}</p>
   <p v-if="operationError" role="alert">{{ operationError }}</p>
+  <section v-if="connectedDevice && dvifInfo">
+    <h2>Device information</h2>
+    <dl>
+      <template v-for="(value, key) in dvifInfo.fields" :key="key">
+        <dt>{{ key }}</dt>
+        <dd>{{ value }}</dd>
+      </template>
+    </dl>
+  </section>
   <section v-if="connectedDevice && devicePit?.entries?.length">
     <div class="device-info">
       <span>board type: {{ devicePit.boardType }}</span>

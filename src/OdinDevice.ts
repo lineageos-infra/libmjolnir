@@ -26,11 +26,15 @@ import { TotalBytesPacket } from './packets/outbound/TotalBytesPacket'
 import { OdinTransport } from './transport/OdinTransport'
 import { WebUsbTransport } from './transport/WebUsbTransport'
 import { ByteArray } from './utils/ByteArray'
+import { DvifInfo, parseDvif } from './utils/dvif'
+import { timeoutPromise } from './utils/helpers'
 import { decompressLz4Sequence, isLz4Frame, lz4Sequences, parseLz4FrameHeader } from './utils/lz4'
 
 export type DeviceOptions = {
   /** whether to enable additional logging (basic logging is already enabled) */
   logging: boolean
+  /** Query optional device information before the Odin handshake (3-second limit). */
+  probeDvif?: boolean
   /** the number of milliseconds to time out after */
   timeout: number
   /** some OSes (like Ubuntu) have an issue with libusb that requires a reset call to be made on initialization (WebUSB only; ignored over Web Serial) */
@@ -51,6 +55,7 @@ const EMPTY_TRANSFER_TIMEOUT = 100
 
 const DEFAULT_DEVICE_OPTIONS: DeviceOptions = {
   logging: false,
+  probeDvif: true,
   timeout: 5000,
   resetOnInit: false
 }
@@ -64,6 +69,7 @@ export class OdinDevice {
   deviceOptions: DeviceOptions
 
   _devicePit?: PitData
+  dvifInfo: DvifInfo | undefined
 
   /** The amount of time to wait for flash packets (per packet, in milliseconds) */
   _flashTimeout = 30_000
@@ -114,7 +120,46 @@ export class OdinDevice {
       throw new Error('Unable to open and claim device', { cause: errorMsg })
     }
 
+    if (this.deviceOptions.probeDvif) await this.queryDvif()
     return this.handshake()
+  }
+
+  /** Probe optional DVIF data before entering Odin. A failed probe is non-fatal. */
+  private async queryDvif() {
+    const deadline = Date.now() + 3000
+    const decoder = new TextDecoder()
+    let raw = ''
+    this.dvifInfo = undefined
+    try {
+      await timeoutPromise(
+        this.transport.send(ByteArray.fromString('DVIF'), 3000),
+        'DVIF send timed out',
+        3000
+      )
+      while (raw.length < 65536) {
+        const remaining = deadline - Date.now()
+        if (remaining <= 0) break
+        const receive =
+          this.transport.receiveSome?.bind(this.transport) ??
+          this.transport.receive.bind(this.transport)
+        const data = await timeoutPromise(
+          receive(Math.min(16384, 65536 - raw.length), remaining),
+          'DVIF response timed out',
+          remaining
+        )
+        raw += decoder.decode(data, { stream: true })
+        this.dvifInfo = parseDvif(raw)
+        if (this.dvifInfo?.complete) break
+      }
+    } catch (error) {
+      this._log('debug', 'DVIF unavailable; continuing with Odin', error)
+    } finally {
+      // Close cancels pending WebUSB reads and clears serial buffers so a late
+      // DVIF reply cannot consume or be mistaken for the LOKE handshake.
+      await this.transport.close(this.deviceOptions.timeout)
+      if (this.dvifInfo) await new Promise((resolve) => setTimeout(resolve, 150))
+      await this.transport.connect(this.deviceOptions.timeout)
+    }
   }
 
   /**

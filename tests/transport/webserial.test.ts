@@ -47,6 +47,12 @@ async function connectedTransport() {
 }
 
 describe('WebSerialTransport', () => {
+  test('returns a short variable-length response without waiting for the full buffer', async () => {
+    const { transport, enqueue } = await connectedTransport()
+    enqueue([64, 35, 65, 61, 66, 35, 64])
+    expect([...(await transport.receiveSome(16384, 1000))]).toEqual([64, 35, 65, 61, 66, 35, 64])
+  })
+
   test('returns exactly the requested length and keeps the remainder buffered', async () => {
     const { transport, enqueue } = await connectedTransport()
     enqueue([1, 2, 3, 4, 5, 6])

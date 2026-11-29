@@ -85,6 +85,16 @@ export class WebSerialTransport implements OdinTransport {
     return out
   }
 
+  async receiveSome(length: number, timeout: number) {
+    const deadline = Date.now() + timeout
+    while (this._available === 0) {
+      const remaining = deadline - Date.now()
+      if (remaining <= 0) throw new Error('[device] timed out waiting for serial data')
+      this._append(await this._readChunk(remaining))
+    }
+    return this.receive(Math.min(length, this._available), timeout)
+  }
+
   async emptyReceive(_length: number, timeout: number) {
     // Best-effort drain: a timed-out read leaves a pending read for the next
     // receive (see _readChunk), so swallow the timeout rather than reject.

@@ -33,6 +33,9 @@ function createFakeTransport() {
       if (!next) throw new Error('fake transport: no queued response')
       return Promise.resolve(next)
     }),
+    receiveSome: vi
+      .fn<() => Promise<Uint8Array<ArrayBuffer>>>()
+      .mockRejectedValue(new Error('DVIF unsupported')),
     emptyReceive: vi.fn(async () => {}),
     reset: vi.fn(async () => {}),
     close: vi.fn(async () => {}),
@@ -134,7 +137,12 @@ describe('constructor', () => {
     const { transport } = createFakeTransport()
     const device = new OdinDevice(transport, { timeout: 1234, logging: true })
 
-    expect(device.deviceOptions).toEqual({ timeout: 1234, logging: true, resetOnInit: false })
+    expect(device.deviceOptions).toEqual({
+      timeout: 1234,
+      logging: true,
+      resetOnInit: false,
+      probeDvif: true
+    })
   })
 })
 
@@ -175,7 +183,56 @@ describe('initialize', () => {
     await device.initialize()
 
     expect(transport.connect).toHaveBeenCalledWith(5000)
-    expect(sent[0]).toEqual(new Uint8Array([0x4f, 0x44, 0x49, 0x4e, 0]))
+    expect(ByteArray.toString(sent[0]!)).toBe('DVIF')
+    expect(sent[1]).toEqual(new Uint8Array([0x4f, 0x44, 0x49, 0x4e, 0]))
+  })
+
+  test('collects fragmented DVIF frames before opening the Odin session', async () => {
+    const { transport, sent, queue } = createFakeTransport()
+    transport.receiveSome
+      .mockResolvedValueOnce(ByteArray.fromString('@#MODEL=SM-N770F;VER=a=b;#'))
+      .mockResolvedValueOnce(ByteArray.fromString('@@#UN=storage;CAPA=64GBPRODUCT=UFS;#@'))
+    queue.push(ByteArray.fromString('LOKE'))
+    const device = new OdinDevice(transport)
+    vi.useFakeTimers()
+    const initialization = device.initialize()
+    await vi.runAllTimersAsync()
+    await initialization
+    expect(device.dvifInfo?.fields).toMatchObject({
+      MODEL: 'SM-N770F',
+      VER: 'a=b',
+      UN: 'storage',
+      CAPA: '64GB',
+      PRODUCT: 'UFS'
+    })
+    expect(sent.map((data) => ByteArray.toString(data))).toEqual(['DVIF', 'ODIN'])
+    expect(transport.close).toHaveBeenCalledTimes(1)
+    expect(transport.connect).toHaveBeenCalledTimes(2)
+  })
+
+  test('continues after exactly three seconds when DVIF is unsupported', async () => {
+    const { transport, queue, sent } = createFakeTransport()
+    transport.receiveSome.mockImplementation(() => new Promise(() => {}))
+    queue.push(ByteArray.fromString('LOKE'))
+    const device = new OdinDevice(transport)
+    vi.useFakeTimers()
+    const initialization = device.initialize()
+    await vi.advanceTimersByTimeAsync(2999)
+    expect(sent).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(1)
+    await initialization
+    expect(device.dvifInfo).toBeUndefined()
+    expect(ByteArray.toString(sent[1]!)).toBe('ODIN')
+    expect(transport.close).toHaveBeenCalledTimes(1)
+  })
+
+  test('can disable DVIF probing', async () => {
+    const { transport, sent, queue } = createFakeTransport()
+    queue.push(ByteArray.fromString('LOKE'))
+    await new OdinDevice(transport, { probeDvif: false }).initialize()
+    expect(sent).toHaveLength(1)
+    expect(ByteArray.toString(sent[0]!)).toBe('ODIN')
+    expect(transport.close).not.toHaveBeenCalled()
   })
 
   test('throws a wrapped error when connect fails', async () => {
