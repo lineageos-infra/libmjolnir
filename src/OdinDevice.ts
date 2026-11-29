@@ -67,6 +67,8 @@ export class OdinDevice {
   _flashPacketSize = 131072
 
   _flashSessionStarted = false
+  private _sessionEnded = false
+  private _flashPacketSizeNegotiated = false
   _lz4Supported = false
 
   constructor(transport: OdinTransport | USBDevice, options?: Partial<DeviceOptions>) {
@@ -92,6 +94,7 @@ export class OdinDevice {
     this.transport.onDisconnect(() => {
       callback()
       this._flashSessionStarted = false
+      this._sessionEnded = false
     })
   }
 
@@ -131,6 +134,9 @@ export class OdinDevice {
     if (stringResult !== acknowledgeMsg) {
       throw new Error('handshake challenge mismatch')
     }
+    this._flashSessionStarted = false
+    this._sessionEnded = false
+    this._flashPacketSizeNegotiated = false
   }
 
   async close() {
@@ -170,6 +176,7 @@ export class OdinDevice {
     }
 
     this._flashSessionStarted = true
+    this._sessionEnded = false
   }
 
   /**
@@ -190,6 +197,7 @@ export class OdinDevice {
 
     this._flashPacketSize = packetSize
     this._flashSequence = sequence
+    this._flashPacketSizeNegotiated = true
   }
 
   /**
@@ -216,24 +224,28 @@ export class OdinDevice {
     if (!this._flashSessionStarted && !forceEnd) {
       return
     }
-    // A previous flash/PIT operation may already have ended its session.
-    // Re-enter session setup before issuing CLOSE_END followed by CLOSE_REBOOT.
-    if (reboot && !this._flashSessionStarted) {
-      await this.sendPacket(new BeginSessionPacket(), EmptySendKind.None)
-      await this.receivePacket(SessionSetupResponse)
-      await new Promise((resolve) => setTimeout(resolve, BEGIN_SESSION_DELAY))
+    // CLOSE_END leaves the bootloader ready for CLOSE_REBOOT. Starting another
+    // session here can hang after a completed PIT read or flash.
+    if (!this._sessionEnded) {
+      if (reboot && !this._flashSessionStarted) {
+        await this.sendPacket(new BeginSessionPacket(), EmptySendKind.None)
+        await this.receivePacket(SessionSetupResponse)
+        await new Promise((resolve) => setTimeout(resolve, BEGIN_SESSION_DELAY))
+      }
+      await this.sendPacket(
+        new EndSessionPacket(EndSessionRequest.EndSession),
+        reboot && !this._flashPacketSizeNegotiated ? EmptySendKind.None : undefined
+      )
+      await this.receivePacket(EndSessionResponse)
+      this._flashSessionStarted = false
+      this._sessionEnded = true
     }
-    await this.sendPacket(
-      new EndSessionPacket(EndSessionRequest.EndSession),
-      reboot ? EmptySendKind.None : undefined
-    )
-    await this.receivePacket(EndSessionResponse)
-    this._flashSessionStarted = false
 
     if (reboot) {
       await this.sendPacket(
         new EndSessionPacket(EndSessionRequest.RebootDevice),
-        EmptySendKind.None,
+        // Negotiated bulk transfers need a ZLP to terminate a short command.
+        this._flashPacketSizeNegotiated ? EmptySendKind.After : EmptySendKind.None,
         500
       )
       // Some bootloaders disconnect immediately instead of acknowledging reboot.

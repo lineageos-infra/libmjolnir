@@ -490,7 +490,44 @@ describe('endSession', () => {
 })
 
 describe('reboot', () => {
-  test('starts a fresh session without negotiating flash packets when rebooting after a completed flash', async () => {
+  test('reboots after the website PIT flow without entering the protocol twice', async () => {
+    const { transport, sent, queue } = createFakeTransport()
+    queue.push(ByteArray.fromString('LOKE'))
+    queue.push(response(ResponseType.SessionSetup, 0x38000))
+    queue.push(response(ResponseType.SessionSetup))
+    queuePitDump(queue, readFixture(SAMPLE_PIT))
+    queue.push(response(ResponseType.EndSession))
+    queue.push(response(ResponseType.EndSession))
+    const device = new OdinDevice(transport)
+    vi.useFakeTimers()
+    await device.initialize()
+    const begin = device.beginSession()
+    await vi.runAllTimersAsync()
+    await begin
+    await device.getPitData()
+    await device.endSession()
+    const beforeReboot = sent.length
+    await device.reboot()
+    expect(sent.slice(beforeReboot)).toHaveLength(2)
+    expect(sent[beforeReboot + 1]).toHaveLength(0)
+    expect(readUint32LE(sent[beforeReboot]!, 0)).toBe(0x67)
+    expect(readUint32LE(sent[beforeReboot]!, 4)).toBe(1)
+  })
+
+  test('reboots after an ended flash session without another begin or end command', async () => {
+    const { transport, sent, queue } = createFakeTransport()
+    const device = new OdinDevice(transport)
+    device._flashSessionStarted = true
+    queue.push(response(ResponseType.EndSession))
+    await device.endSession()
+    const beforeReboot = sent.length
+    queue.push(response(ResponseType.EndSession))
+    await device.reboot()
+    expect(sent.slice(beforeReboot)).toHaveLength(1)
+    expect(readUint32LE(sent[beforeReboot]!, 4)).toBe(1)
+  })
+
+  test('starts a session without flash negotiation when rebooting immediately after handshake', async () => {
     const { transport, sent, queue } = createFakeTransport()
     queue.push(response(ResponseType.SessionSetup, 0x38000))
     queue.push(response(ResponseType.EndSession))
@@ -506,6 +543,22 @@ describe('reboot', () => {
       [0x67, 1]
     ])
     expect(device._flashSessionStarted).toBe(false)
+  })
+
+  test('terminates both close commands after flash packet size negotiation', async () => {
+    const { transport, sent, queue } = createFakeTransport()
+    const device = new OdinDevice(transport)
+    queue.push(response(ResponseType.SessionSetup))
+    await device.setFlashPacketSize(1048576, 30)
+    device._flashSessionStarted = true
+    const beforeReboot = sent.length
+    queue.push(response(ResponseType.EndSession))
+    queue.push(response(ResponseType.EndSession))
+    await device.reboot()
+    const rebootPackets = sent.slice(beforeReboot)
+    expect(rebootPackets.map((packet) => packet.length)).toEqual([1024, 0, 1024, 0])
+    expect(readUint32LE(rebootPackets[0]!, 4)).toBe(0)
+    expect(readUint32LE(rebootPackets[2]!, 4)).toBe(1)
   })
 
   test('does not reboot when ending the session fails', async () => {
