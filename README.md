@@ -37,3 +37,14 @@ pnpm dev --host
 ## Unit tests
 
 `pnpm test`
+
+## Web Serial on Linux
+
+Web Serial requires an OS serial port (usually `/dev/ttyACM*` for CDC ACM
+interfaces). A device appearing in WebUSB does not guarantee it has a serial
+port. Check that the device exposes CDC ACM and that `cdc_acm` is loaded and
+not blacklisted in `/etc/modprobe.d/` or `/usr/lib/modprobe.d/`. Also check
+permissions on the serial device and browser access via `about://device-log`.
+Close the WebUSB connection before attempting Web Serial on the same device.
+
+See the [Chrome Web Serial documentation](https://developer.chrome.com/docs/capabilities/serial/).

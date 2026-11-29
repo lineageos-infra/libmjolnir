@@ -10,7 +10,8 @@ export class TotalBytesPacket extends SessionSetupPacket {
 
   pack() {
     super.pack()
-    this.packInteger(SessionSetupPacket.dataSize, this.fileTotalSize)
-    this.packInteger(SessionSetupPacket.dataSize + 4, Math.floor(this.fileTotalSize / 0x100000000))
+    // Odin uses base 0xffffffff rather than a conventional 64-bit split.
+    this.packInteger(SessionSetupPacket.dataSize, this.fileTotalSize % 0xffffffff)
+    this.packInteger(SessionSetupPacket.dataSize + 4, Math.floor(this.fileTotalSize / 0xffffffff))
   }
 }
