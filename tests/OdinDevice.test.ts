@@ -658,6 +658,20 @@ describe('receivePacket', () => {
 })
 
 describe('sendFile', () => {
+  test('does not insert empty transfers between file data and the completion command', async () => {
+    const { transport, sent, queue } = createFakeTransport()
+    const device = new OdinDevice(transport)
+    device._flashPacketSize = 4
+    queue.push(response(ResponseType.FileTransfer))
+    queue.push(response(ResponseType.FileTransfer))
+    queue.push(response(ResponseType.SendFilePart, 0))
+    queue.push(response(ResponseType.SendFilePart, 1))
+    queue.push(response(ResponseType.FileTransfer))
+    await device.sendFile(new Blob([new Uint8Array(8)]), 0, 8, 12)
+    expect(sent.map((packet) => packet.length)).toEqual([1024, 0, 1024, 0, 4, 4, 1024, 0])
+    expect(readUint32LE(sent[6]!, 4)).toBe(3)
+  })
+
   test('sends a file split into sequences and parts', async () => {
     const { transport, sent, queue } = createFakeTransport()
     const device = new OdinDevice(transport)
@@ -747,7 +761,7 @@ describe('sendLz4File', () => {
 
     await device.sendLz4File(new Blob([frame]), 0, 0, 5)
 
-    expect(readUint32LE(sent[8]!, 4)).toBe(0) // Flash request (not Lz4)
+    expect(readUint32LE(sent[7]!, 4)).toBe(0) // Flash request (not Lz4)
   })
 
   test('decompresses on the host when the device lacks LZ4 support', async () => {
@@ -781,6 +795,39 @@ describe('sendLz4File', () => {
 })
 
 describe('flashPartition', () => {
+  test('keeps the negotiated session across flashes until an explicit reboot', async () => {
+    const { transport, sent, queue } = createFakeTransport()
+    const device = new OdinDevice(transport)
+    const pit = new PitData()
+    pit.unpack(readFixture(SAMPLE_PIT))
+    const entry = pit.entries.find((candidate) => candidate.isFlashable)!
+    device._devicePit = pit
+    device._flashSessionStarted = true
+    for (let i = 0; i < 2; i++) {
+      queue.push(response(ResponseType.SessionSetup))
+      queue.push(response(ResponseType.FileTransfer))
+      queue.push(response(ResponseType.FileTransfer))
+      queue.push(response(ResponseType.SendFilePart, 0))
+      queue.push(response(ResponseType.FileTransfer))
+      await device.flashPartition(entry.partitionName, new Blob([new Uint8Array(16)]), {
+        keepSessionOpen: true
+      })
+      expect(device._flashSessionStarted).toBe(true)
+    }
+    expect(
+      sent.filter((packet) => packet.length === 1024 && readUint32LE(packet, 0) === 0x67)
+    ).toHaveLength(0)
+    queue.push(response(ResponseType.EndSession))
+    queue.push(response(ResponseType.EndSession))
+    await device.reboot()
+    const closeCommands = sent.filter(
+      (packet) => packet.length === 1024 && readUint32LE(packet, 0) === 0x67
+    )
+    expect(closeCommands.map((packet) => readUint32LE(packet, 4))).toEqual([0, 1])
+    expect(device._flashSessionStarted).toBe(false)
+    expect(queue).toHaveLength(0)
+  })
+
   test('runs the full begin, dump, flash and end flow', async () => {
     const { transport, queue } = createFakeTransport()
     const device = new OdinDevice(transport)

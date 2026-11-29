@@ -2,7 +2,7 @@
 import { libpit } from 'libmjolnir'
 import { ref } from 'vue'
 
-defineProps<{ entry: libpit.PitEntry }>()
+defineProps<{ entry: libpit.PitEntry; busy: boolean }>()
 
 const emit = defineEmits(['flash'])
 
@@ -35,7 +35,7 @@ function flashPartition(partitionName: string) {
     <td>
       <div v-if="entry.isFlashable" class="flash-cell">
         <input :id="`flash-${entry.identifier}`" type="file" @change="stageFile" />
-        <button :disabled="!currentFile" @click="flashPartition(entry.partitionName)">
+        <button :disabled="busy || !currentFile" @click="flashPartition(entry.partitionName)">
           Flash partition
         </button>
       </div>

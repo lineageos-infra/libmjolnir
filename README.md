@@ -48,3 +48,20 @@ permissions on the serial device and browser access via `about://device-log`.
 Close the WebUSB connection before attempting Web Serial on the same device.
 
 See the [Chrome Web Serial documentation](https://developer.chrome.com/docs/capabilities/serial/).
+
+## Multiple operations on one connection
+
+Keep the session open between PIT reads and image uploads, then finish it with
+`reboot()` or `endSession()`. For example:
+
+```ts
+await device.initialize()
+await device.beginSession()
+await device.getPitData()
+await device.flashPartition('BOOT', image, { keepSessionOpen: true })
+await device.reboot()
+```
+
+`flashPartition` and `flashPit` close their session by default. The example UI
+uses `keepSessionOpen: true` to avoid repeatedly closing and reopening the
+bootloader session between actions.

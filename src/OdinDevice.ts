@@ -39,6 +39,11 @@ export type DeviceOptions = {
   logger?: Logger
 }
 
+export type FlashOptions = {
+  /** Keep the current session open for another image or an explicit reboot. */
+  keepSessionOpen?: boolean
+}
+
 const BEGIN_SESSION_DELAY = 100
 
 // Short: no response is expected from a drain receive, so it just elapses.
@@ -319,7 +324,7 @@ export class OdinDevice {
    * Flash (upload) a PIT partition table to the device, repartitioning it.
    * @param pit - a PitData instance, or raw .pit file bytes
    */
-  async flashPit(pit: PitData | Blob) {
+  async flashPit(pit: PitData | Blob, options: FlashOptions = {}) {
     await this.beginSession()
 
     let pitBytes: Uint8Array
@@ -374,7 +379,9 @@ export class OdinDevice {
       // and tear down the session so a retry starts clean. A teardown failure
       // must not mask a mid-flash error.
       delete this._devicePit
-      await (succeeded ? this.endSession() : this.endSession().catch(() => {}))
+      if (!succeeded || !options.keepSessionOpen) {
+        await (succeeded ? this.endSession() : this.endSession().catch(() => {}))
+      }
     }
   }
 
@@ -383,7 +390,7 @@ export class OdinDevice {
    * @param {string} partitionName - the name of the partition to be flashed
    * @param {Blob} fileData - the data to flash to the partition
    */
-  async flashPartition(partitionName: string, fileData: Blob) {
+  async flashPartition(partitionName: string, fileData: Blob, options: FlashOptions = {}) {
     await this.beginSession()
 
     if (!this._devicePit) {
@@ -412,7 +419,9 @@ export class OdinDevice {
     } finally {
       // tear down the session even on a mid-flash error so a retry starts clean;
       // a teardown failure must not mask the original error
-      await (succeeded ? this.endSession() : this.endSession().catch(() => {}))
+      if (!succeeded || !options.keepSessionOpen) {
+        await (succeeded ? this.endSession() : this.endSession().catch(() => {}))
+      }
     }
   }
 
@@ -555,7 +564,7 @@ export class OdinDevice {
 
       await this.sendPacket(
         new SendFilePartPacket(partData, this._flashPacketSize),
-        filePartIndex === 0 ? EmptySendKind.None : EmptySendKind.Before,
+        EmptySendKind.None,
         this._flashTimeout
       )
 
@@ -582,7 +591,7 @@ export class OdinDevice {
             lz4
           )
 
-    await this.sendPacket(endPacket, EmptySendKind.BeforeAndAfter, this._flashTimeout)
+    await this.sendPacket(endPacket, EmptySendKind.After, this._flashTimeout)
     await this.receivePacket(FileTransferResponse, this._flashTimeout)
   }
 

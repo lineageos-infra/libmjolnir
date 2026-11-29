@@ -19,6 +19,6 @@ export default defineConfigWithVueTs(
     }
   },
   {
-    ignores: ['dist/**', 'coverage/**', 'example/dist/**']
+    ignores: ['dist/**', 'coverage/**', 'example/dist/**', '.agents/**', '.codex/**', '.aws/**']
   }
 )

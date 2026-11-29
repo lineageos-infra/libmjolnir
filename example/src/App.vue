@@ -11,12 +11,31 @@ const lz4Supported = ref(false)
 const verboseLogging = ref(true)
 const defaultTimeout = ref(15000)
 const resetOnInit = ref(false)
+const busy = ref(false)
+const operationStatus = ref('')
+const operationError = ref('')
+
+async function runOperation(label: string, operation: () => Promise<void>) {
+  if (busy.value) return
+  busy.value = true
+  operationStatus.value = `${label}…`
+  operationError.value = ''
+  try {
+    await operation()
+    operationStatus.value = `${label} completed.`
+  } catch (error) {
+    operationStatus.value = ''
+    operationError.value = error instanceof Error ? error.message : String(error)
+    console.error(label, error)
+  } finally {
+    busy.value = false
+  }
+}
 
 async function readPit(device: OdinDevice) {
   await device.beginSession()
   lz4Supported.value = device.lz4Supported
   devicePit.value = await device.getPitData()
-  await device.endSession()
 }
 
 async function setupDevice(device: OdinDevice) {
@@ -43,25 +62,34 @@ function deviceOptions() {
 }
 
 async function requestDeviceAccess() {
-  await libmjolnir.requestDevice(deviceOptions()).then(setupDevice)
+  await runOperation('Connecting via WebUSB', async () => {
+    await libmjolnir.requestDevice(deviceOptions()).then(setupDevice)
+  })
 }
 
 async function requestSerialDeviceAccess() {
-  await libmjolnir.requestSerialDevice(deviceOptions()).then(setupDevice)
+  await runOperation('Connecting via Web Serial', async () => {
+    await libmjolnir.requestSerialDevice(deviceOptions()).then(setupDevice)
+  })
 }
 
 async function refreshPit() {
-  if (connectedDevice.value) {
-    await readPit(connectedDevice.value)
-  }
+  const device = connectedDevice.value
+  if (device) await runOperation('Reading PIT', () => readPit(device))
 }
 
 async function rebootDevice() {
-  await connectedDevice.value?.reboot()
+  const device = connectedDevice.value
+  if (device) await runOperation('Rebooting device', () => device.reboot())
 }
 
 async function flashPartition(data: { name: string; data: Blob }) {
-  await connectedDevice.value?.flashPartition(data.name, data.data)
+  const device = connectedDevice.value
+  if (device) {
+    await runOperation(`Flashing ${data.name}`, () =>
+      device.flashPartition(data.name, data.data, { keepSessionOpen: true })
+    )
+  }
 }
 
 const pitFile = ref<File>()
@@ -75,8 +103,12 @@ async function flashPit() {
     return
   }
 
-  await connectedDevice.value.flashPit(pitFile.value)
-  await readPit(connectedDevice.value)
+  const device = connectedDevice.value
+  const file = pitFile.value
+  await runOperation('Flashing PIT', async () => {
+    await device.flashPit(file, { keepSessionOpen: true })
+    await readPit(device)
+  })
 }
 </script>
 
@@ -85,7 +117,7 @@ async function flashPit() {
     <h1>libmjolnir example</h1>
     <p>libmjolnir version: {{ libmjolnirVersion }}</p>
   </header>
-  <fieldset class="connection-options">
+  <fieldset class="connection-options" :disabled="busy">
     <legend>Connection options</legend>
     <div>
       <label>Verbose logging: </label>
@@ -101,22 +133,28 @@ async function flashPit() {
     </div>
   </fieldset>
   <div class="connect-buttons">
-    <button @click="requestDeviceAccess">Request device access (WebUSB)</button>
-    <button @click="requestSerialDeviceAccess">Request device access (Web Serial)</button>
+    <button :disabled="busy || !!connectedDevice" @click="requestDeviceAccess">
+      Request device access (WebUSB)
+    </button>
+    <button :disabled="busy || !!connectedDevice" @click="requestSerialDeviceAccess">
+      Request device access (Web Serial)
+    </button>
   </div>
+  <p role="status" aria-live="polite">{{ operationStatus }}</p>
+  <p v-if="operationError" role="alert">{{ operationError }}</p>
   <section v-if="connectedDevice && devicePit?.entries?.length">
     <div class="device-info">
       <span>board type: {{ devicePit.boardType }}</span>
       <span class="badge" :class="{ supported: lz4Supported }">
         {{ lz4Supported ? 'LZ4 supported' : 'LZ4 not supported' }}
       </span>
-      <button @click="rebootDevice">Reboot device</button>
-      <button @click="refreshPit">Refresh PIT</button>
+      <button :disabled="busy" @click="rebootDevice">Reboot device</button>
+      <button :disabled="busy" @click="refreshPit">Refresh PIT</button>
     </div>
     <div class="flash-pit">
       <label>Flash PIT: </label>
       <input type="file" accept=".pit" @change="stagePitFile" />
-      <button :disabled="!pitFile" @click="flashPit">Flash PIT</button>
+      <button :disabled="busy || !pitFile" @click="flashPit">Flash PIT</button>
     </div>
     <p class="hint">
       .lz4 files are flashed compressed when the device supports it, and decompressed on the host
@@ -139,6 +177,7 @@ async function flashPit() {
           v-for="entry in devicePit.entries"
           :key="entry.identifier"
           :entry="entry"
+          :busy="busy"
           @flash="flashPartition"
         />
       </tbody>
