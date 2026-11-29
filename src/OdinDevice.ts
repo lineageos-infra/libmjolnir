@@ -218,10 +218,15 @@ export class OdinDevice {
     }
     // A previous flash/PIT operation may already have ended its session.
     // Re-enter session setup before issuing CLOSE_END followed by CLOSE_REBOOT.
-    if (reboot) {
-      await this.beginSession()
+    if (reboot && !this._flashSessionStarted) {
+      await this.sendPacket(new BeginSessionPacket(), EmptySendKind.None)
+      await this.receivePacket(SessionSetupResponse)
+      await new Promise((resolve) => setTimeout(resolve, BEGIN_SESSION_DELAY))
     }
-    await this.sendPacket(new EndSessionPacket(EndSessionRequest.EndSession))
+    await this.sendPacket(
+      new EndSessionPacket(EndSessionRequest.EndSession),
+      reboot ? EmptySendKind.None : undefined
+    )
     await this.receivePacket(EndSessionResponse)
     this._flashSessionStarted = false
 

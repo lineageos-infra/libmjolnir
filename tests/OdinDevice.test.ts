@@ -475,7 +475,7 @@ describe('endSession', () => {
     await device.endSession(true)
 
     expect(readUint32LE(sent[0]!, 4)).toBe(0) // EndSession request
-    expect(readUint32LE(sent[2]!, 4)).toBe(1) // RebootDevice request
+    expect(readUint32LE(sent[1]!, 4)).toBe(1) // RebootDevice request
   })
 
   test('forces an end even when no session is started', async () => {
@@ -490,9 +490,9 @@ describe('endSession', () => {
 })
 
 describe('reboot', () => {
-  test('starts a fresh session when rebooting after a completed flash', async () => {
+  test('starts a fresh session without negotiating flash packets when rebooting after a completed flash', async () => {
     const { transport, sent, queue } = createFakeTransport()
-    queue.push(response(ResponseType.SessionSetup, 0))
+    queue.push(response(ResponseType.SessionSetup, 0x38000))
     queue.push(response(ResponseType.EndSession))
     const device = new OdinDevice(transport)
     vi.useFakeTimers()
@@ -527,7 +527,7 @@ describe('reboot', () => {
 
     expect(readUint32LE(sent[0]!, 0)).toBe(0x67) // EndSession control
     expect(readUint32LE(sent[0]!, 4)).toBe(0) // EndSession request
-    expect(readUint32LE(sent[2]!, 4)).toBe(1) // RebootDevice request
+    expect(readUint32LE(sent[1]!, 4)).toBe(1) // RebootDevice request
   })
 })
 
