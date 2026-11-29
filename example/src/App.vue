@@ -1,13 +1,56 @@
 <script setup lang="ts">
 import libmjolnir, { libpit, OdinDevice, type DvifInfo } from 'libmjolnir'
 import { version as libmjolnirVersion } from 'libmjolnir/package.json'
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import PartitionEntry from './components/PartitionEntry.vue'
 
 const devicePit = ref<libpit.PitData>()
 const connectedDevice = ref<OdinDevice>()
 const lz4Supported = ref(false)
 const dvifInfo = ref<DvifInfo>()
+
+const infoGroups = computed(() => {
+  const fields = dvifInfo.value?.fields ?? {}
+  const definitions: { title: string; fields: [string, string][] }[] = [
+    {
+      title: 'Device & software',
+      fields: [
+        ['VENDOR', 'Chip vendor'],
+        ['FWVER', 'Revision'],
+        ['SALES', 'Region'],
+        ['VER', 'Software version'],
+        ['TMU_TEMP', 'CPU temperature']
+      ]
+    },
+    {
+      title: 'Storage',
+      fields: [
+        ['PRODUCT', 'Product'],
+        ['CAPA', 'Capacity'],
+        ['UN', 'Storage ID']
+      ]
+    }
+  ]
+  return definitions
+    .map((group) => ({
+      title: group.title,
+      fields: group.fields
+        .map(([key, label]) => ({ key, label, value: fields[key] }))
+        .filter((field) => field.value)
+    }))
+    .filter((group) => group.fields.length)
+})
+
+const additionalInfo = computed(() => {
+  const displayed = new Set([
+    'MODEL',
+    ...infoGroups.value.flatMap((group) => group.fields.map((field) => field.key))
+  ])
+  const labels: Record<string, string> = { DID: 'Device ID', RAND: 'Random string (Base64)' }
+  return Object.entries(dvifInfo.value?.fields ?? {})
+    .filter(([key]) => !displayed.has(key))
+    .map(([key, value]) => ({ key, label: labels[key] ?? key, value }))
+})
 
 const verboseLogging = ref(true)
 const defaultTimeout = ref(15000)
@@ -120,40 +163,75 @@ async function flashPit() {
     <h1>libmjolnir example</h1>
     <p>libmjolnir version: {{ libmjolnirVersion }}</p>
   </header>
-  <fieldset class="connection-options" :disabled="busy">
-    <legend>Connection options</legend>
-    <div>
-      <label>Verbose logging: </label>
-      <input v-model="verboseLogging" type="checkbox" />
+  <div class="connection-layout">
+    <div class="connection-panel">
+      <fieldset class="connection-options" :disabled="busy">
+        <legend>Connection options</legend>
+        <label class="option-row">
+          <span>Verbose logging</span>
+          <input v-model="verboseLogging" type="checkbox" />
+        </label>
+        <label class="option-row">
+          <span>Packet timeout <small>(ms)</small></span>
+          <input v-model="defaultTimeout" type="number" />
+        </label>
+        <label class="option-row">
+          <span>Reset on initialize</span>
+          <input v-model="resetOnInit" type="checkbox" />
+        </label>
+      </fieldset>
+      <div class="connect-buttons">
+        <button :disabled="busy || !!connectedDevice" @click="requestDeviceAccess">
+          Connect via WebUSB
+        </button>
+        <button :disabled="busy || !!connectedDevice" @click="requestSerialDeviceAccess">
+          Connect via Web Serial
+        </button>
+      </div>
+      <p v-if="operationStatus" role="status" aria-live="polite">{{ operationStatus }}</p>
+      <p v-if="operationError" role="alert">{{ operationError }}</p>
     </div>
-    <div>
-      <label>Packet timeout: </label>
-      <input v-model="defaultTimeout" type="number" />
-    </div>
-    <div>
-      <label>Reset on initialize: </label>
-      <input v-model="resetOnInit" type="checkbox" />
-    </div>
-  </fieldset>
-  <div class="connect-buttons">
-    <button :disabled="busy || !!connectedDevice" @click="requestDeviceAccess">
-      Request device access (WebUSB)
-    </button>
-    <button :disabled="busy || !!connectedDevice" @click="requestSerialDeviceAccess">
-      Request device access (Web Serial)
-    </button>
-  </div>
-  <p role="status" aria-live="polite">{{ operationStatus }}</p>
-  <p v-if="operationError" role="alert">{{ operationError }}</p>
-  <section v-if="connectedDevice && dvifInfo">
-    <h2>Device information</h2>
-    <dl>
-      <template v-for="(value, key) in dvifInfo.fields" :key="key">
-        <dt>{{ key }}</dt>
-        <dd>{{ value }}</dd>
+    <section class="dvif-card" aria-labelledby="dvif-heading">
+      <div class="dvif-heading">
+        <div>
+          <p class="eyebrow">Device information</p>
+          <h2 id="dvif-heading">{{ dvifInfo?.fields.MODEL || 'Samsung device' }}</h2>
+        </div>
+        <span v-if="dvifInfo" class="badge supported">DVIF</span>
+      </div>
+      <template v-if="dvifInfo">
+        <div class="dvif-groups">
+          <div v-for="group in infoGroups" :key="group.title" class="dvif-group">
+            <h3>{{ group.title }}</h3>
+            <dl class="info-list">
+              <div v-for="field in group.fields" :key="field.key" class="info-row">
+                <dt>{{ field.label }}</dt>
+                <dd>{{ field.value }}</dd>
+              </div>
+            </dl>
+          </div>
+        </div>
+        <details v-if="additionalInfo.length" class="additional-info">
+          <summary>Additional information</summary>
+          <dl class="info-list">
+            <div v-for="field in additionalInfo" :key="field.key" class="info-row">
+              <dt>{{ field.label }}</dt>
+              <dd class="identifier">{{ field.value }}</dd>
+            </div>
+          </dl>
+        </details>
       </template>
-    </dl>
-  </section>
+      <p v-else class="dvif-empty" role="status">
+        {{
+          connectedDevice
+            ? 'DVIF information is not available for this device.'
+            : busy
+              ? 'Reading device information…'
+              : 'Connect a device to view its information.'
+        }}
+      </p>
+    </section>
+  </div>
   <section v-if="connectedDevice && devicePit?.entries?.length">
     <div class="device-info">
       <span>board type: {{ devicePit.boardType }}</span>
@@ -260,15 +338,136 @@ input[type='file']::file-selector-button {
   flex-wrap: wrap;
 }
 
+.connection-layout {
+  display: grid;
+  grid-template-columns: minmax(17rem, 0.8fr) minmax(0, 1.4fr);
+  gap: 1.25rem;
+  align-items: start;
+  margin-top: 1.5rem;
+}
+
+.connection-panel,
+.dvif-card {
+  min-width: 0;
+}
+
 .connection-options {
-  display: flex;
-  flex-direction: column;
-  gap: 0.375rem;
-  width: fit-content;
-  margin-bottom: 1rem;
-  padding: 0.75rem 1rem;
+  display: grid;
+  gap: 0.875rem;
+  margin: 0 0 1rem;
+  padding: 1rem;
   border: 1px solid var(--border);
-  border-radius: 0.5rem;
+  border-radius: 0.75rem;
+}
+
+.connection-options legend {
+  padding: 0 0.375rem;
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+
+.option-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  font-size: 0.9rem;
+}
+
+.option-row input[type='number'] {
+  width: 6rem;
+}
+
+.option-row small {
+  opacity: 0.6;
+}
+
+.dvif-card {
+  padding: 1.125rem 1.25rem;
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  background: color-mix(in srgb, currentColor 2%, transparent);
+}
+
+.dvif-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.eyebrow {
+  margin: 0 0 0.25rem;
+  font-size: 0.75rem;
+  opacity: 0.65;
+}
+
+.dvif-heading h2 {
+  margin: 0;
+  font-size: 1.25rem;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.dvif-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: 0.5rem 1.5rem;
+  margin-top: 1rem;
+}
+
+.dvif-group h3 {
+  margin: 0 0 0.5rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.info-list {
+  margin: 0;
+  font-size: 0.85rem;
+}
+
+.info-row {
+  padding: 0.5rem 0;
+  border-top: 1px solid var(--border);
+}
+
+.info-row dt {
+  margin-bottom: 0.15rem;
+  font-size: 0.75rem;
+  opacity: 0.65;
+}
+
+.info-row dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.identifier {
+  font-family: ui-monospace, monospace;
+  font-size: 0.8rem;
+}
+
+.additional-info {
+  margin-top: 1rem;
+  font-size: 0.8rem;
+}
+
+.additional-info summary {
+  padding: 0.5rem 0;
+  cursor: pointer;
+}
+
+.dvif-empty {
+  margin: 1rem 0 0;
+  opacity: 0.65;
+  font-size: 0.875rem;
+}
+
+@media (max-width: 700px) {
+  .connection-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .device-info {
