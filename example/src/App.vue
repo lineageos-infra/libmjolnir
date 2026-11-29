@@ -191,26 +191,21 @@ async function flashPit() {
       <p v-if="operationStatus" role="status" aria-live="polite">{{ operationStatus }}</p>
       <p v-if="operationError" role="alert">{{ operationError }}</p>
     </div>
-    <section class="dvif-card" aria-labelledby="dvif-heading">
-      <div class="dvif-heading">
-        <div>
-          <p class="eyebrow">Device information</p>
-          <h2 id="dvif-heading">{{ dvifInfo?.fields.MODEL || 'Samsung device' }}</h2>
-        </div>
-        <span v-if="dvifInfo" class="badge supported">DVIF</span>
-      </div>
+    <fieldset class="device-details">
+      <legend>Device information</legend>
       <template v-if="dvifInfo">
-        <div class="dvif-groups">
-          <div v-for="group in infoGroups" :key="group.title" class="dvif-group">
-            <h3>{{ group.title }}</h3>
-            <dl class="info-list">
-              <div v-for="field in group.fields" :key="field.key" class="info-row">
-                <dt>{{ field.label }}</dt>
-                <dd>{{ field.value }}</dd>
-              </div>
-            </dl>
+        <dl class="info-list">
+          <div v-if="dvifInfo.fields.MODEL" class="info-row">
+            <dt>Model</dt>
+            <dd>{{ dvifInfo.fields.MODEL }}</dd>
           </div>
-        </div>
+          <template v-for="group in infoGroups" :key="group.title">
+            <div v-for="field in group.fields" :key="field.key" class="info-row">
+              <dt>{{ field.label }}</dt>
+              <dd>{{ field.value }}</dd>
+            </div>
+          </template>
+        </dl>
         <details v-if="additionalInfo.length" class="additional-info">
           <summary>Additional information</summary>
           <dl class="info-list">
@@ -221,16 +216,16 @@ async function flashPit() {
           </dl>
         </details>
       </template>
-      <p v-else class="dvif-empty" role="status">
+      <p v-else class="device-empty" role="status">
         {{
           connectedDevice
-            ? 'DVIF information is not available for this device.'
+            ? 'Device information is not available for this device.'
             : busy
               ? 'Reading device information…'
               : 'Connect a device to view its information.'
         }}
       </p>
-    </section>
+    </fieldset>
   </div>
   <section v-if="connectedDevice && devicePit?.entries?.length">
     <div class="device-info">
@@ -347,20 +342,25 @@ input[type='file']::file-selector-button {
 }
 
 .connection-panel,
-.dvif-card {
+.device-details {
   min-width: 0;
+}
+
+.connection-options,
+.device-details {
+  margin: 0 0 1rem;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
 }
 
 .connection-options {
   display: grid;
   gap: 0.875rem;
-  margin: 0 0 1rem;
-  padding: 1rem;
-  border: 1px solid var(--border);
-  border-radius: 0.75rem;
 }
 
-.connection-options legend {
+.connection-options legend,
+.device-details legend {
   padding: 0 0.375rem;
   font-weight: 600;
   font-size: 0.9rem;
@@ -382,60 +382,20 @@ input[type='file']::file-selector-button {
   opacity: 0.6;
 }
 
-.dvif-card {
-  padding: 1.125rem 1.25rem;
-  border: 1px solid var(--border);
-  border-radius: 0.75rem;
-  background: color-mix(in srgb, currentColor 2%, transparent);
-}
-
-.dvif-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-}
-
-.eyebrow {
-  margin: 0 0 0.25rem;
-  font-size: 0.75rem;
-  opacity: 0.65;
-}
-
-.dvif-heading h2 {
-  margin: 0;
-  font-size: 1.25rem;
-  line-height: 1.3;
-  overflow-wrap: anywhere;
-}
-
-.dvif-groups {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
-  gap: 0.5rem 1.5rem;
-  margin-top: 1rem;
-}
-
-.dvif-group h3 {
-  margin: 0 0 0.5rem;
-  font-size: 0.8rem;
-  font-weight: 600;
-}
-
 .info-list {
   margin: 0;
-  font-size: 0.85rem;
+  font-size: 0.9rem;
 }
 
 .info-row {
-  padding: 0.5rem 0;
-  border-top: 1px solid var(--border);
+  display: grid;
+  grid-template-columns: minmax(7rem, 0.7fr) minmax(0, 1.3fr);
+  gap: 0.75rem;
+  padding: 0.3rem 0;
 }
 
 .info-row dt {
-  margin-bottom: 0.15rem;
-  font-size: 0.75rem;
-  opacity: 0.65;
+  opacity: 0.7;
 }
 
 .info-row dd {
@@ -445,23 +405,23 @@ input[type='file']::file-selector-button {
 
 .identifier {
   font-family: ui-monospace, monospace;
-  font-size: 0.8rem;
+  font-size: 0.85rem;
 }
 
 .additional-info {
-  margin-top: 1rem;
-  font-size: 0.8rem;
+  margin-top: 0.75rem;
+  font-size: 0.9rem;
 }
 
 .additional-info summary {
-  padding: 0.5rem 0;
+  margin-bottom: 0.375rem;
   cursor: pointer;
 }
 
-.dvif-empty {
-  margin: 1rem 0 0;
-  opacity: 0.65;
-  font-size: 0.875rem;
+.device-empty {
+  margin: 0;
+  font-size: 0.9rem;
+  opacity: 0.7;
 }
 
 @media (max-width: 700px) {
