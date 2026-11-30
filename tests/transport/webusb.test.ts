@@ -32,8 +32,8 @@ function cdcConfig(interfaceNumber: number, alternateSetting: number) {
             alternateSetting,
             interfaceClass: USB_CLASS_CDC_DATA,
             endpoints: [
-              { direction: 'out', endpointNumber: 1 },
-              { direction: 'in', endpointNumber: 2 }
+              { type: 'bulk', direction: 'out', endpointNumber: 1 },
+              { type: 'bulk', direction: 'in', endpointNumber: 2 }
             ]
           }
         ]
@@ -54,6 +54,18 @@ describe('WebUsbTransport.connect', () => {
     expect(device.claimInterface).toHaveBeenCalledWith(2)
     expect(device.selectAlternateInterface).toHaveBeenCalledWith(2, 1)
     expect(transport.outEndpointNum).toBe(1)
+    expect(transport.inEndpointNum).toBe(2)
+  })
+
+  test('accepts vendor interfaces and ignores non-bulk endpoints', async () => {
+    const config = cdcConfig(3, 0)
+    const alternate = config.interfaces[0]!.alternates[0]!
+    alternate.interfaceClass = 0xff
+    alternate.endpoints.unshift({ type: 'interrupt', direction: 'in', endpointNumber: 7 })
+    const device = createFakeUsbDevice(config)
+    const transport = new WebUsbTransport(device as unknown as USBDevice)
+    await transport.connect(1000)
+    expect(device.claimInterface).toHaveBeenCalledWith(3)
     expect(transport.inEndpointNum).toBe(2)
   })
 

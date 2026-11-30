@@ -27,7 +27,7 @@ describe('BeginSessionPacket', () => {
     expect(packet.size).toBe(1024)
     expect(packedInteger(packet, 0)).toBe(0x64)
     expect(packedInteger(packet, 4)).toBe(0x00)
-    expect(packedInteger(packet, 8)).toBe(0x04)
+    expect(packedInteger(packet, 8)).toBe(0x05)
     expect(packedInteger(packet, 12)).toBe(0x00)
   })
 
@@ -55,11 +55,18 @@ describe('TotalBytesPacket', () => {
     expect(packedInteger(packet, 12)).toBe(0)
   })
 
+  test('uses the galaxyctl total-size split at the boundary', () => {
+    const packet = new TotalBytesPacket(0xffffffff)
+    packet.pack()
+    expect(packedInteger(packet, 8)).toBe(0)
+    expect(packedInteger(packet, 12)).toBe(1)
+  })
+
   test('splits a size larger than 4GiB across both dwords', () => {
     const packet = new TotalBytesPacket(5 * 1024 * 1024 * 1024 + 2)
     packet.pack()
 
-    expect(packedInteger(packet, 8)).toBe(0x40000002)
+    expect(packedInteger(packet, 8)).toBe(0x40000003)
     expect(packedInteger(packet, 12)).toBe(0x1)
   })
 })
@@ -121,10 +128,11 @@ describe('FlashPartFileTransferPacket', () => {
   })
 
   test('uses the Lz4Part request when the lz4 flag is set', () => {
-    const packet = new FlashPartFileTransferPacket(131072, true)
+    const packet = new FlashPartFileTransferPacket(131072, true, 1048576)
     packet.pack()
 
     expect(packedInteger(packet, 4)).toBe(0x06)
+    expect(packedInteger(packet, 12)).toBe(1048576)
   })
 })
 
