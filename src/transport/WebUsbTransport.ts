@@ -1,8 +1,6 @@
 import { listenForDisconnect, timeoutPromise } from '../utils/helpers'
 import { OdinTransport } from './OdinTransport'
 
-const USB_CLASS_CDC_DATA = 0x0a
-
 /** Drives an Odin device over the WebUSB bulk transfer API. */
 export class WebUsbTransport implements OdinTransport {
   readonly device: USBDevice
@@ -41,18 +39,15 @@ export class WebUsbTransport implements OdinTransport {
     for (const usbInterface of this.device.configuration.interfaces) {
       for (const altInterface of usbInterface.alternates) {
         const outEndpoint =
-          altInterface.endpoints.find((endpoint) => endpoint.direction === 'out')?.endpointNumber ??
-          -1
+          altInterface.endpoints.find(
+            (endpoint) => endpoint.direction === 'out' && endpoint.type === 'bulk'
+          )?.endpointNumber ?? -1
         const inEndpoint =
-          altInterface.endpoints.find((endpoint) => endpoint.direction === 'in')?.endpointNumber ??
-          -1
+          altInterface.endpoints.find(
+            (endpoint) => endpoint.direction === 'in' && endpoint.type === 'bulk'
+          )?.endpointNumber ?? -1
 
-        if (
-          altInterface.endpoints.length === 2 &&
-          altInterface.interfaceClass === USB_CLASS_CDC_DATA &&
-          outEndpoint !== -1 &&
-          inEndpoint !== -1
-        ) {
+        if (outEndpoint !== -1 && inEndpoint !== -1) {
           altInterfaceNum = altInterface.alternateSetting
           this.outEndpointNum = outEndpoint
           this.inEndpointNum = inEndpoint

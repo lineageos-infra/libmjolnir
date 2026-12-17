@@ -12,6 +12,6 @@ export class BeginSessionPacket extends SessionSetupPacket {
   pack() {
     super.pack()
     // Odin protocol version
-    this.packInteger(SessionSetupPacket.dataSize, 0x4)
+    this.packInteger(SessionSetupPacket.dataSize, 0x5)
   }
 }

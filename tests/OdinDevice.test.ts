@@ -175,7 +175,7 @@ describe('initialize', () => {
     await device.initialize()
 
     expect(transport.connect).toHaveBeenCalledWith(5000)
-    expect(ByteArray.toString(sent[0]!)).toBe('ODIN')
+    expect(sent[0]).toEqual(new Uint8Array([0x4f, 0x44, 0x49, 0x4e, 0]))
   })
 
   test('throws a wrapped error when connect fails', async () => {
@@ -204,7 +204,7 @@ describe('handshake', () => {
 
     await device.handshake()
 
-    expect(ByteArray.toString(sent[0]!)).toBe('ODIN')
+    expect(sent[0]).toEqual(new Uint8Array([0x4f, 0x44, 0x49, 0x4e, 0]))
   })
 
   test('throws when the challenge response is wrong', async () => {
@@ -245,7 +245,7 @@ describe('logger', () => {
 
     await device.handshake()
 
-    expect(logger).toHaveBeenCalledWith('debug', 'sent: ODIN')
+    expect(logger).toHaveBeenCalledWith('debug', 'sent: ODIN\0')
     expect(console.log).not.toHaveBeenCalled()
   })
 
@@ -331,7 +331,7 @@ describe('beginSession', () => {
 
   test('detects LZ4 support from the response bit', async () => {
     const { transport, queue } = createFakeTransport()
-    queue.push(response(ResponseType.SessionSetup, 0x8000))
+    queue.push(response(ResponseType.SessionSetup, 0x38000))
     queue.push(response(ResponseType.SessionSetup, 0))
     const device = new OdinDevice(transport)
 
@@ -343,9 +343,9 @@ describe('beginSession', () => {
     expect(device.lz4Supported).toBe(true)
   })
 
-  test('negotiates a large packet size when result is non-zero', async () => {
+  test('negotiates a large packet size for protocol v2', async () => {
     const { transport, sent, queue } = createFakeTransport()
-    queue.push(response(ResponseType.SessionSetup, 0x1234))
+    queue.push(response(ResponseType.SessionSetup, 0x20000))
     queue.push(response(ResponseType.SessionSetup, 0))
     const device = new OdinDevice(transport)
 
@@ -359,6 +359,20 @@ describe('beginSession', () => {
     expect(device._flashSequence).toBe(30)
     expect(readUint32LE(sent[2]!, 4)).toBe(5) // FilePartSize request
     expect(readUint32LE(sent[2]!, 8)).toBe(1048576)
+  })
+
+  test('keeps legacy packet sizes when only the compression bit is set', async () => {
+    const { transport, sent, queue } = createFakeTransport()
+    queue.push(response(ResponseType.SessionSetup, 0x8000))
+    const device = new OdinDevice(transport)
+    vi.useFakeTimers()
+    const begin = device.beginSession()
+    await vi.runAllTimersAsync()
+    await begin
+    expect(device.lz4Supported).toBe(false)
+    expect(device._flashPacketSize).toBe(131072)
+    expect(sent).toHaveLength(2)
+    expect(readUint32LE(sent[0]!, 8)).toBe(5)
   })
 
   test('is a no-op when a session is already started', async () => {
@@ -460,7 +474,8 @@ describe('endSession', () => {
 
     await device.endSession(true)
 
-    expect(readUint32LE(sent[0]!, 4)).toBe(1) // RebootDevice request
+    expect(readUint32LE(sent[0]!, 4)).toBe(0) // EndSession request
+    expect(readUint32LE(sent[2]!, 4)).toBe(1) // RebootDevice request
   })
 
   test('forces an end even when no session is started', async () => {
@@ -475,15 +490,44 @@ describe('endSession', () => {
 })
 
 describe('reboot', () => {
-  test('reboots by force-ending the session', async () => {
+  test('starts a fresh session when rebooting after a completed flash', async () => {
+    const { transport, sent, queue } = createFakeTransport()
+    queue.push(response(ResponseType.SessionSetup, 0))
+    queue.push(response(ResponseType.EndSession))
+    const device = new OdinDevice(transport)
+    vi.useFakeTimers()
+    const reboot = device.reboot()
+    await vi.runAllTimersAsync()
+    await reboot
+    const commands = sent.filter((packet) => packet.length === 1024)
+    expect(commands.map((packet) => [readUint32LE(packet, 0), readUint32LE(packet, 4)])).toEqual([
+      [0x64, 0],
+      [0x67, 0],
+      [0x67, 1]
+    ])
+    expect(device._flashSessionStarted).toBe(false)
+  })
+
+  test('does not reboot when ending the session fails', async () => {
+    const { transport, sent, queue } = createFakeTransport()
+    queue.push(response(ResponseType.FileTransfer))
+    const device = new OdinDevice(transport)
+    device._flashSessionStarted = true
+    await expect(device.reboot()).rejects.toThrow('requested and received response types differ')
+    expect(sent.filter((packet) => packet.length === 1024)).toHaveLength(1)
+  })
+
+  test('ends an active session before rebooting without requiring a final acknowledgement', async () => {
     const { transport, sent, queue } = createFakeTransport()
     queue.push(response(ResponseType.EndSession))
     const device = new OdinDevice(transport)
 
+    device._flashSessionStarted = true
     await device.reboot()
 
     expect(readUint32LE(sent[0]!, 0)).toBe(0x67) // EndSession control
-    expect(readUint32LE(sent[0]!, 4)).toBe(1) // RebootDevice request
+    expect(readUint32LE(sent[0]!, 4)).toBe(0) // EndSession request
+    expect(readUint32LE(sent[2]!, 4)).toBe(1) // RebootDevice request
   })
 })
 
@@ -574,7 +618,8 @@ describe('sendFile', () => {
     queue.push(response(ResponseType.SendFilePart, 0))
     queue.push(response(ResponseType.SendFilePart, 1))
     queue.push(response(ResponseType.FileTransfer))
-    // sequence 1: FlashPart ack, 1 part, end ack
+    // sequence 1: Flash ack, FlashPart ack, 1 part, end ack
+    queue.push(response(ResponseType.FileTransfer))
     queue.push(response(ResponseType.FileTransfer))
     queue.push(response(ResponseType.SendFilePart, 0))
     queue.push(response(ResponseType.FileTransfer))
@@ -583,6 +628,10 @@ describe('sendFile', () => {
 
     expect(readUint32LE(sent[0]!, 0)).toBe(0x66) // FileTransfer control
     expect(readUint32LE(sent[0]!, 4)).toBe(0) // Flash request
+    const controls = sent.filter((packet) => packet.length === 1024)
+    expect(controls.filter((packet) => readUint32LE(packet, 4) === 0)).toHaveLength(2)
+    const starts = controls.filter((packet) => readUint32LE(packet, 4) === 2)
+    expect(starts.map((packet) => readUint32LE(packet, 8))).toEqual([131072, 131072])
     // the last packet is an EndPhone file transfer (FileTransfer control, End request)
     const endPacket = sent[sent.length - 2]!
     expect(readUint32LE(endPacket, 0)).toBe(0x66)

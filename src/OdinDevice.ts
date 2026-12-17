@@ -39,7 +39,7 @@ export type DeviceOptions = {
   logger?: Logger
 }
 
-const BEGIN_SESSION_DELAY = 3000
+const BEGIN_SESSION_DELAY = 100
 
 // Short: no response is expected from a drain receive, so it just elapses.
 const EMPTY_TRANSFER_TIMEOUT = 100
@@ -62,7 +62,7 @@ export class OdinDevice {
 
   /** The amount of time to wait for flash packets (per packet, in milliseconds) */
   _flashTimeout = 30_000
-  _flashSequence = 800
+  _flashSequence = 240
   /** The maximum packet size for flash packets */
   _flashPacketSize = 131072
 
@@ -114,7 +114,7 @@ export class OdinDevice {
    */
   async handshake() {
     // Samsung are Norse mythology fans, I guess?
-    const helloMsg = 'ODIN'
+    const helloMsg = 'ODIN\0'
     const acknowledgeMsg = 'LOKE'
 
     if (this.deviceOptions.resetOnInit) {
@@ -155,14 +155,17 @@ export class OdinDevice {
 
     const beginSessionResponse = await this.receivePacket(SessionSetupResponse)
 
-    const defaultPacketSize = beginSessionResponse.result
+    const ackWord = beginSessionResponse.result
+    const protocol = ackWord >>> 16 || 1
 
-    this._lz4Supported = (defaultPacketSize & 0x8000) !== 0
+    this._lz4Supported = protocol > 2 && (ackWord & 0x8000) !== 0
+    this._flashPacketSize = 131072
+    this._flashSequence = 240
+    this._flashTimeout = 120_000
 
     await new Promise((resolve) => setTimeout(resolve, BEGIN_SESSION_DELAY))
 
-    if (defaultPacketSize !== 0) {
-      this._flashTimeout = 120_000
+    if (protocol >= 2) {
       await this.setFlashPacketSize(1048576, 30)
     }
 
@@ -213,11 +216,26 @@ export class OdinDevice {
     if (!this._flashSessionStarted && !forceEnd) {
       return
     }
-    await this.sendPacket(
-      new EndSessionPacket(reboot ? EndSessionRequest.RebootDevice : EndSessionRequest.EndSession)
-    )
+    // A previous flash/PIT operation may already have ended its session.
+    // Re-enter session setup before issuing CLOSE_END followed by CLOSE_REBOOT.
+    if (reboot) {
+      await this.beginSession()
+    }
+    await this.sendPacket(new EndSessionPacket(EndSessionRequest.EndSession))
     await this.receivePacket(EndSessionResponse)
     this._flashSessionStarted = false
+
+    if (reboot) {
+      await this.sendPacket(
+        new EndSessionPacket(EndSessionRequest.RebootDevice),
+        EmptySendKind.None,
+        500
+      )
+      // Some bootloaders disconnect immediately instead of acknowledging reboot.
+      await this.receivePacket(EndSessionResponse, 500).catch((error: unknown) => {
+        this._log('debug', 'No reboot acknowledgement before device disconnect/timeout', error)
+      })
+    }
   }
 
   /**
@@ -402,9 +420,6 @@ export class OdinDevice {
     deviceType: number,
     fileIdentifier: number
   ) {
-    await this.sendPacket(new FileTransferPacket(FileTransferRequest.Flash))
-    await this.receivePacket(FileTransferResponse)
-
     const fileSize = fileData.size
     const maxSequenceByteCount = this._flashSequence * this._flashPacketSize
     const sequenceCount = Math.ceil(fileSize / maxSequenceByteCount)
@@ -448,11 +463,6 @@ export class OdinDevice {
     const header = new Uint8Array(await fileData.slice(0, 32).arrayBuffer())
     const lz4Header = parseLz4FrameHeader(header)
     const lz4 = this._lz4Supported && lz4Header.blockMaxSize === 1024 * 1024
-
-    await this.sendPacket(
-      new FileTransferPacket(lz4 ? FileTransferRequest.Lz4Flash : FileTransferRequest.Flash)
-    )
-    await this.receivePacket(FileTransferResponse)
 
     const sequences = await Array.fromAsync(
       lz4Sequences(fileData, lz4Header, this._flashSequence * this._flashPacketSize)
@@ -501,7 +511,16 @@ export class OdinDevice {
     lz4: boolean
   ) {
     await this.sendPacket(
-      new FlashPartFileTransferPacket(sequenceData.size, lz4),
+      new FileTransferPacket(lz4 ? FileTransferRequest.Lz4Flash : FileTransferRequest.Flash)
+    )
+    await this.receivePacket(FileTransferResponse)
+
+    await this.sendPacket(
+      new FlashPartFileTransferPacket(
+        lz4 ? sequenceData.size : Math.ceil(sequenceData.size / 131072) * 131072,
+        lz4,
+        lz4 ? endByteCount : 0
+      ),
       undefined,
       this._flashTimeout
     )
